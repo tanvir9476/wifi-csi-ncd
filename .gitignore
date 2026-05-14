@@ -1,0 +1,39 @@
+# --- Large external data (3.8 GB; fetched via HuggingFace, see README) ---
+data/
+data/data/
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+*.egg-info/
+.ipynb_checkpoints/
+.pytest_cache/
+*.so
+
+# --- LaTeX build artifacts ---
+*.aux
+*.log
+*.out
+*.bbl
+*.blg
+*.toc
+*.fls
+*.fdb_latexmk
+*.synctex.gz
+*.dvi
+*.idx
+*.ind
+*.ilg
+*.nav
+*.snm
+
+# --- OS clutter ---
+.DS_Store
+Thumbs.db
+
+# --- Editor crud ---
+.vscode/
+.idea/
+*.swp
+*.swo
+*~

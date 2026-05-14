@@ -1,0 +1,90 @@
+{
+  "dataset": "mdelafie",
+  "binary": true,
+  "compressor": "zstd",
+  "n_samples": 120,
+  "classes": [
+    "motion",
+    "static"
+  ],
+  "ncd_matrix_stats": {
+    "mean": 0.9924284815788269,
+    "median": 0.9959566593170166,
+    "min": 0.8613561391830444,
+    "max": 1.0190019607543945
+  },
+  "models": [
+    {
+      "name": "NCD k-NN (k=1)",
+      "accuracy": 1.0,
+      "confusion": [
+        [
+          15,
+          0
+        ],
+        [
+          0,
+          15
+        ]
+      ],
+      "classes": [
+        "motion",
+        "static"
+      ]
+    },
+    {
+      "name": "NCD k-NN (k=3)",
+      "accuracy": 1.0,
+      "confusion": [
+        [
+          15,
+          0
+        ],
+        [
+          0,
+          15
+        ]
+      ],
+      "classes": [
+        "motion",
+        "static"
+      ]
+    },
+    {
+      "name": "NCD k-NN (k=5)",
+      "accuracy": 1.0,
+      "confusion": [
+        [
+          15,
+          0
+        ],
+        [
+          0,
+          15
+        ]
+      ],
+      "classes": [
+        "motion",
+        "static"
+      ]
+    },
+    {
+      "name": "NCD k-NN (k=10)",
+      "accuracy": 1.0,
+      "confusion": [
+        [
+          15,
+          0
+        ],
+        [
+          0,
+          15
+        ]
+      ],
+      "classes": [
+        "motion",
+        "static"
+      ]
+    }
+  ]
+}

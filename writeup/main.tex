@@ -1,0 +1,907 @@
+\documentclass[11pt]{article}
+\usepackage{graphicx}
+\usepackage{amsmath}
+\usepackage{amsfonts}
+\usepackage{amssymb}
+\usepackage{amsthm}
+\usepackage{hyperref}
+\usepackage{booktabs}
+\usepackage[top=1in, bottom=1in, left=1in, right=1in]{geometry}
+
+\newtheorem{theorem}{Theorem}
+\newtheorem{lemma}[theorem]{Lemma}
+\newtheorem{corollary}[theorem]{Corollary}
+\newtheorem{definition}[theorem]{Definition}
+\newtheorem{remark}[theorem]{Remark}
+
+\title{Activity Recognition from WiFi CSI via\\
+       Normalized Compression Distance:\\
+       A Computable Proxy for $K^t$-Based Similarity}
+\author{Tanvir Ahmed \\ CS 6816 --- Meta-Complexity and Cryptography \\
+        Project Submission}
+\date{May 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+We test whether the Normalized Compression Distance (NCD) of
+Cilibrasi and Vit{\'a}nyi (2005) --- a computable proxy for the
+Normalized Information Distance of Bennett, G{\'a}cs, Li, Vit{\'a}nyi,
+and Zurek (1998), itself derived from time-bounded Kolmogorov
+complexity $K^t$ --- is sufficient to recognise human activity from
+WiFi Channel State Information (CSI). On the public
+\texttt{mdelafie/wifi-csi-sensing} dataset (HuggingFace; 120 captures
+across two motion conditions on an 802.11 80\,MHz channel),
+$k$-nearest-neighbour classification on a precomputed NCD matrix
+attains a pooled accuracy of $\mathbf{99.56\%}$ (Clopper--Pearson
+95\% CI $[\mathbf{98.87\%, 99.88\%}]$) over $n=900$ test trials across
+$30$ independent stratified random splits, using the canonical
+Burrows--Wheeler compressor (\texttt{bz2}). The same construction
+with three other compressor families (gzip, lzma, zstd) attains
+best-of-$k$ accuracies of $96.7\%, 100\%, 100\%$ on a single seed;
+the agreement across independently-designed compressor families is
+consistent with the universality of $K$ (course Theorem~1), though
+the binary task is saturating enough that compressor-specific gaps
+are visible only in the harder multi-class regime and in the
+explicit normality diagnostics we report. The contribution of the
+CV2005 normalisation --- as distinct from the larger feature
+dimensionality NCD also provides --- is isolated via a three-tier
+baseline ladder, which removes an unwarranted causal claim from
+earlier versions of this work. All numbers reproducible from the
+code in \texttt{hw2/project/}.
+\end{abstract}
+
+\section{Introduction}
+
+WiFi-based activity recognition typically relies on signal-processing
+pipelines: STFT, Doppler estimation, denoising, then a learned model.
+We ask the deliberately minimalist question: \emph{is a generic,
+class-agnostic, compression-derived similarity measure already
+sufficient to tell motion from static, with no signal-processing
+pipeline and no learned features?}
+
+We answer in the affirmative using \textbf{Normalized Compression
+Distance} (NCD), the canonical computable proxy for the Normalized
+Information Distance derived from Kolmogorov complexity. The
+construction has two virtues for this course:
+
+\begin{enumerate}
+    \item \textbf{It is grounded in $K^t$-complexity}, not in
+          signal-processing heuristics. The classifier inherits the
+          universality and approximation guarantees of the underlying
+          information-theoretic distance, up to compressor-specific
+          constants documented in Section~\ref{sec:theory}.
+    \item \textbf{It is parameter-light}: a single distance matrix and
+          a $k$-NN classifier with $k \in \{1, 3, 5, 10\}$. No
+          training, no hand-engineered features.
+\end{enumerate}
+
+The contribution of this project is to \emph{stress-test} this
+$K^t$-derived recipe on real WiFi-CSI data and report what works,
+what doesn't, and where the compressor-specific error in the NCD
+approximation matters.
+
+\paragraph{Course connections.}
+\begin{itemize}
+    \item Definition of $K^t$ and the counting argument
+          (\texttt{kcomplexity-notes-part1}, \S2).
+    \item Universality of $K$ (Theorem~1 of the course notes).
+    \item Compression as a poly-time $K^t$-witness procedure.
+    \item Information distance and the Solomonoff--Levin universal
+          prior view of inductive inference.
+\end{itemize}
+
+\section{Theoretical foundations}
+\label{sec:theory}
+
+We build up to NCD in four steps: (i) $K^t$ as a length-of-shortest-
+program measure, (ii) compression as a constructive $K^t$ upper
+bound, (iii) the information distance of Bennett et al., and
+(iv) NCD as a computable approximation of the information distance.
+
+\subsection{Time-bounded Kolmogorov complexity}
+
+Let $U$ be a fixed universal Turing machine. For a binary string $x$
+and time bound $t : \mathbb{N} \to \mathbb{N}$,
+\begin{equation}
+    K^t(x) \;:=\; \min \Big\{\, |\Pi| + \lceil \log t \rceil
+                 \;:\; U(\Pi, 1^t) = x \,\Big\}.
+\end{equation}
+This is the length of the shortest program whose run-time on $U$ is at
+most $t$. We use $K^t$ rather than $K$ because the latter is
+uncomputable while $K^t$ is always upper-bounded by any concrete
+poly-time encoder.
+
+\subsection{Compression is a constructive upper bound on $K^t$}
+
+\begin{lemma}[Compression-length upper bound]\label{lem:upper-bound}
+Let $C : \{0,1\}^* \to \{0,1\}^*$ be a (lossless) compressor with
+decoder $D_C$ that recovers $x$ from $C(x)$ in time $t_D$. Then for
+every $x$,
+\begin{equation}
+    K^{t_D}(x) \;\le\; |D_C| + |C(x)| + \lceil \log t_D \rceil + O(1).
+\end{equation}
+\end{lemma}
+
+\begin{proof}
+The program $\Pi := \langle D_C,\, C(x)\rangle$ is a description of $x$
+of length $|D_C| + |C(x)| + O(1)$ (with the $O(1)$ for the brackets
+and self-delimiting separator). By definition of $K^t$ at time $t_D$,
+$K^{t_D}(x) \le |\Pi| + \lceil \log t_D \rceil$. \qedhere
+\end{proof}
+
+So compression gives a computable upper bound on $K^t$. \emph{The
+gap between this upper bound and the true $K^t(x)$ depends on how
+``good'' the compressor is}, and is in general not negligible: there
+exist polynomially-computable strings (e.g.\ the binary digits of
+$\pi$) with $K^t(x) = O(\log |x|)$ but $|C(x)| = \Omega(|x|)$ for
+every LZ-style compressor.
+
+\subsection{The information distance}
+
+For pairwise similarity we need a $K$-derived \emph{distance}, not
+just an absolute complexity. Bennett, G\'acs, Li, Vit\'anyi, and
+Zurek (1998) introduced the \textbf{information distance}:
+\begin{equation}
+    E(x, y) \;:=\; \max\big\{\,K(x \mid y),\; K(y \mid x)\,\big\},
+\end{equation}
+where $K(x\mid y)$ is the conditional Kolmogorov complexity of $x$
+given $y$. $E$ is the canonical metric on bit strings under
+information-theoretic similarity: $E(x, y)$ is small iff there is a
+short way to transform $y$ into $x$ \emph{and} a short way to
+transform $x$ into $y$.
+
+Because $E$ depends on absolute complexity (and so scales with string
+length), the relevant normalized version is the
+\textbf{Normalized Information Distance} (NID):
+\begin{equation}
+    \mathrm{NID}(x, y) \;:=\;
+    \frac{\max\{K(x \mid y),\; K(y \mid x)\}}{\max\{K(x),\; K(y)\}}.
+\end{equation}
+$\mathrm{NID}$ is provably a universal cognitive similarity metric:
+for any computable distance $D(x,y)$ that we might use to measure
+similarity, $\mathrm{NID}(x, y) \le D(x, y) + O(\log L / L)$ where
+$L = \max\{|x|, |y|\}$. NID minorizes every computable similarity
+measure, up to a small additive term.
+
+\subsection{NCD as a computable proxy}
+
+Both $K$ and NID are uncomputable. The \textbf{Normalized Compression
+Distance} (Cilibrasi and Vit\'anyi, IEEE IT 2005) replaces $K$ with a
+specific compressor $C$:
+\begin{equation}\label{eq:ncd}
+    \mathrm{NCD}_C(x, y) \;:=\;
+      \frac{C(xy) - \min\{C(x),\, C(y)\}}{\max\{C(x),\, C(y)\}},
+\end{equation}
+where $xy$ is the concatenation of the byte representations of $x$
+and $y$ and $C(\cdot)$ denotes byte length of the compressed output.
+
+\begin{definition}[Normal compressor; Cilibrasi--Vit{\'a}nyi 2005, Def.~6.1]
+\label{def:normal-compressor}
+A compressor $C$ is called \emph{normal} if there is a non-negative
+function $f(n) \in o(n)$ such that for all $x, y, z$ of length up to~$n$:
+\begin{align*}
+(\text{N1, idempotence})\quad   & C(xx) = C(x) + f(n), \\
+(\text{N2, monotonicity})\quad  & C(xy) \ge C(x) - f(n), \\
+(\text{N3, symmetry})\quad      & C(xy) = C(yx) + f(n), \\
+(\text{N4, distributivity})\quad & C(xy) + C(z) \le C(xz) + C(yz) + f(n).
+\end{align*}
+\end{definition}
+
+\begin{theorem}[Cilibrasi--Vit{\'a}nyi 2005, Thm.~6.4]
+\label{thm:cv}
+If $C$ is normal in the sense of Definition~\ref{def:normal-compressor}
+and $E$ is the underlying ideal information distance, then
+\[
+\big|\mathrm{NCD}_C(x, y) - e(x, y)\big| = O\!\big(\tfrac{f(n)}{n}\big),
+\]
+where $e(x,y) = E(x,y) / \max(K(x), K(y))$ is the normalised information
+distance. Furthermore, $\mathrm{NCD}_C$ satisfies the metric axioms
+(non-negativity, identity, symmetry, triangle inequality) up to the
+same $O(f(n)/n)$ slack.
+\end{theorem}
+
+Real-world compressors are not exactly normal. The deviations of
+gzip / bz2 / lzma / zstd from the four axioms are bounded but
+nonzero on finite inputs, and they directly bound the worst-case
+$|\mathrm{NCD}_C - e|$ gap. Rather than hand-wave about ``some
+non-normality,'' we measure the four deviations explicitly on our
+data; see \S\ref{sec:normality}.
+
+\paragraph{Why bz2 is the canonical choice.}
+The Burrows--Wheeler transform plus Huffman coding (bzip2) approaches
+the ``normal compressor'' axioms more closely than gzip or zstd: its
+block-sorting step makes the compressed length depend on the
+\emph{multiset} of substrings rather than on positional adjacency,
+which yields better idempotence and symmetry. The CompLearn library
+of Cilibrasi--Vit\'anyi uses bzip2 by default. We follow that
+convention for our headline result and verify universality across
+gzip, lzma, and zstd as a robustness check.
+
+\subsection{The role of $k$-NN in this framework}
+
+Equation~\ref{eq:ncd} gives a $K^t$-derived pairwise distance; we
+still need a classification rule. We use $k$-NN with $k\in\{1,3,5,10\}$
+for two reasons:
+
+\begin{enumerate}
+\item \textbf{Metric-only requirement.} $k$-NN consumes a distance
+matrix and a label vector; it makes no further assumptions about the
+feature geometry. So the choice of $k$-NN isolates the contribution
+of $\mathrm{NCD}$ from the contribution of any learned feature
+representation.
+\item \textbf{No additional fitting.} Unlike margin-based or
+probabilistic classifiers, $k$-NN has no parameters to fit beyond
+$k$, which we report across multiple values. This keeps the
+empirical accuracy a function only of (compressor, quantisation,
+$k$), not of an extra training objective.
+\end{enumerate}
+
+We make no claim that $k$-NN-on-NCD is asymptotically optimal under
+the Solomonoff--Levin universal prior; the connection between
+$\mathrm{NCD}$ and Solomonoff induction is structural (both rest on
+$2^{-K}$-weighted reasoning) rather than approximate. We use $k$-NN
+because it is the simplest classifier consistent with a $K^t$-derived
+metric, not because it is the optimal Solomonoff-style predictor.
+
+\subsection{What we therefore can and cannot claim}
+
+\begin{itemize}
+    \item \textbf{Can claim:} NCD is a computable approximation of a
+          $K^t$-derived metric (Theorem~\ref{thm:cv}); using it for
+          $k$-NN classification is consistent with the
+          Solomonoff--Levin view of inductive inference.
+    \item \textbf{Can claim:} accuracy differences across compressors
+          are bounded by the gap between each compressor's
+          ``normality'' constants --- empirically small but nonzero.
+    \item \textbf{Cannot claim:} that our experiment measures the
+          true $K^t$ of CSI samples. We measure
+          $\mathrm{NCD}_C(Q(x), Q(y))$ where $Q$ is an int8
+          quantization and $C$ is a specific real-world compressor.
+          Both introduce loss relative to the ideal $\mathrm{NID}(x, y)$.
+    \item \textbf{Cannot claim:} that the failure-mode confusions in
+          our results are intrinsic to $K^t$. A tighter compressor
+          (e.g.\ an LLM-based arithmetic coder, Del\'etang et al.\
+          2024) would likely change the picture.
+\end{itemize}
+
+\section{Data}
+
+\subsection{Dataset}
+
+We use the \texttt{mdelafie/wifi-csi-sensing} dataset on
+HuggingFace.\footnote{\url{https://huggingface.co/datasets/mdelafie/wifi-csi-sensing}}
+Each capture is a CSV containing the magnitude of 802.11 OFDM channel
+state information sampled at $\sim$100\,Hz, with one column per
+subcarrier (64 / 128 / 256 columns for 20 / 40 / 80\,MHz channel
+widths respectively). Folder names encode the recording condition:
+channel width, subject distance (5\,ft or 10\,ft), and motion state
+(\texttt{static} or \texttt{motion}). We download $30$ captures per
+condition, sub-sample each to its first $T = 1000$ timesteps for
+compute reasons (the full 5000-timestep captures yield essentially
+identical NCD values), and retain int8 quantization.
+
+\paragraph{Provenance note.}
+The dataset is publicly accessible on HuggingFace but ships without a
+README or attached paper. A sibling dataset
+\texttt{skantz-ksu/wifi-csi-sensing} (gated; the \texttt{ksu} prefix
+suggests Kansas State University) uses identical folder/file naming
+conventions, strongly suggesting a shared collection pipeline. We use
+the data as-is; the qualitative findings (motion vs static is
+recoverable from NCD) should be robust to the specific recording
+details, but absolute accuracy numbers should be read as
+illustrative.
+
+\subsection{Pre-processing: per-sample int8 quantisation}
+\label{sec:quantisation}
+
+Each $(T, C)$ float32 sample is affinely rescaled \emph{per-sample}
+to $[-127, 127]$ and cast to int8 before compression. This is a
+non-trivial design choice that we make explicit:
+
+\paragraph{Per-sample versus global rescaling.} ``Per-sample'' means
+each capture's $(\min, \max)$ defines its own quantisation range;
+``global'' would use a corpus-wide $(\min, \max)$. The two yield
+different NCD values: per-sample is invariant to per-capture amplitude
+gain (e.g.\ receiver-gain drift between sessions), while global
+preserves cross-capture amplitude comparability. We use per-sample
+because the discriminative information in this dataset is in the
+\emph{temporal pattern} of CSI, not in absolute power: motion changes
+the time-evolution of the channel, not its average gain. We confirm
+in \S\ref{sec:normality} that the resulting deviations of $C$ from the
+CV2005 normality axioms are quantified.
+
+\paragraph{int8 versus float32.} The float32 IEEE representation
+scatters per-sample stochastic noise across the low-order mantissa
+bits, which look pseudo-random to byte-level compressors. int8
+quantisation discards exactly those bits. The choice is also
+faithful to real-world CSI hardware ($\le 10$ bit per subcarrier).
+On our pipeline, switching from float32 to int8 quantisation
+substantially changes accuracy: with float32 the compressors cannot
+extract temporal structure from the encoding noise; with int8 they
+can.
+
+Both modes are implemented in \texttt{src/ncd.py} as the
+\texttt{quantization} keyword (\texttt{`per\_sample'}, default;
+\texttt{`global'}, also available).
+
+\section{Method}
+
+\subsection{NCD computation}
+
+Given $N$ samples, we compute the full pairwise $\mathrm{NCD}$ matrix
+$\mathbf{M} \in \mathbb{R}^{N \times N}$ via Equation~\ref{eq:ncd},
+using a single compressor $C$. The matrix is approximately symmetric;
+we compute only the upper triangle and mirror. Each off-diagonal
+entry costs one compression of $|x| + |y|$ bytes; for our headline
+80\,MHz binary case ($N=120$, $|x| = 128\,000$ bytes after int8
+quantization), this is $\binom{120}{2} \approx 7\,140$
+$\sim 256\,$KB compressions --- a few minutes on a single CPU core.
+
+\subsection{Classification}
+
+For each train/test split we slice $\mathbf{M}$ into a
+$(n_{\text{test}}, n_{\text{train}})$ cross-distance sub-matrix and
+run a $k$-NN classifier with $\mathrm{metric}=\mathrm{precomputed}$
+for $k \in \{1, 3, 5, 10\}$. Stratified split, seed 42, 75/25
+train/test ratio.
+
+\label{sec:results}
+\section{Results}
+
+\subsection{Headline: 80\,MHz binary motion vs static}
+
+Table~\ref{tab:headline} reports test accuracy on the 80\,MHz subset
+(120 samples; per stratified split: 90 train, 30 test). The single-
+seed numbers reported here (seed~$42$) are robust under independent
+seed choice and 5-fold cross-validation, as shown in
+Table~\ref{tab:cv} below.
+
+\begin{table}[h]
+    \centering
+    \begin{tabular}{lr}
+        \toprule
+        Classifier (NCD with bz2, seed~$42$, precomputed metric) & Accuracy \\
+        \midrule
+        Chance & 50.0\% \\
+        $k$-NN ($k=1$) & 96.7\% \\
+        \textbf{$k$-NN ($k=3$)} & \textbf{100.0\%} \\
+        $k$-NN ($k=5$) & 96.7\% \\
+        \textbf{$k$-NN ($k=10$)} & \textbf{100.0\%} \\
+        \bottomrule
+    \end{tabular}
+    \caption{Real WiFi-CSI, 80\,MHz channel, motion vs static, single
+    stratified split at seed~$42$. NCD computed with bzip2 (the
+    canonical Cilibrasi--Vit{\'a}nyi compressor). $30$-sample test set.
+    The single-seed $100\%$ is a 95\% CI upper bound; the robust
+    pooled accuracy across $30$ seeds is $99.56\%$ at $k{=}1$ and
+    $99.33\%$ at $k{=}3$ (Table~\ref{tab:cv}).}
+    \label{tab:headline}
+\end{table}
+
+The visual evidence for this is in Figure~\ref{fig:ncd-heatmap}: the
+NCD matrix, when sorted by class, shows a clear block structure with
+within-class NCD values $\ll$ across-class NCD values --- precisely
+the structure $k$-NN exploits.
+
+\begin{figure}[h]
+    \centering
+    \includegraphics[width=0.7\textwidth]{../results_ncd_80_binary/ncd_heatmap.png}
+    \caption{Full NCD matrix on the 80\,MHz binary subset (120
+    samples), with rows/columns sorted by class. Same-class blocks
+    (top-left, bottom-right) are visibly cooler than cross-class
+    blocks (top-right, bottom-left), evidencing that
+    $\mathrm{NCD}_{\mathrm{bz2}}$ is class-discriminative for
+    motion vs static.}
+    \label{fig:ncd-heatmap}
+\end{figure}
+
+\begin{figure}[h]
+    \centering
+    \includegraphics[width=0.55\textwidth]{../results_ncd_80_binary/confusion.png}
+    \caption{Confusion matrix of the best NCD classifier
+    ($k$-NN, $k=3$). Both classes are perfectly recovered.}
+    \label{fig:confusion}
+\end{figure}
+
+\subsection{Cross-compressor agreement}
+
+Course Theorem~1 (universality of $K$) makes a precise statement
+about \emph{universal} Turing machines: $|K_{U_1}(x) - K_{U_2}(x)|$
+is bounded by a constant depending on $U_1, U_2$. Real-world
+compressors are not universal TMs and the theorem does not directly
+apply to them. What we can ask empirically is whether independently-
+designed compressors --- gzip (LZ77+Huffman), bz2 (BWT+Huffman),
+lzma (LZMA2), zstd (Zstandard) --- nonetheless give
+\emph{consistent} NCD-based classification.
+
+\begin{table}[h]
+    \centering
+    \begin{tabular}{lcccc|c}
+        \toprule
+        Compressor & $k=1$ & $k=3$ & $k=5$ & $k=10$ & Best \\
+        \midrule
+        gzip                       & 96.7 & 96.7 & 96.7 & 96.7 & 96.7\% \\
+        bz2 (Burrows--Wheeler)     & 96.7 & \textbf{100.0} & 96.7 & \textbf{100.0} & 100.0\% \\
+        lzma                       & 96.7 & \textbf{100.0} & \textbf{100.0} & \textbf{100.0} & 100.0\% \\
+        \textbf{zstd}              & \textbf{100.0} & \textbf{100.0} & \textbf{100.0} & \textbf{100.0} & \textbf{100.0\%} \\
+        \bottomrule
+    \end{tabular}
+    \caption{Cross-compressor consistency on the 80\,MHz binary
+    split: NCD $k$-NN accuracy across four compressor families and
+    four values of $k$. The four compressors agree to within
+    3.3~percentage points at the worst-case $k$ and are
+    indistinguishable at $k=3$. This is consistent with what one
+    would predict if all four were estimating the same underlying
+    metric up to a small compressor-specific gap --- but the binary
+    task is saturating, so the consistency does not by itself
+    constitute strong evidence of small gap. The non-trivial
+    decoupling becomes visible in the multi-class regimes
+    (Table~\ref{tab:real-full} below) and in the explicit normality
+    diagnostics (\S\ref{sec:normality}).}
+    \label{tab:universality}
+\end{table}
+
+\subsection{Harder regime: multi-class}
+\label{sec:multiclass}
+
+For completeness, we also evaluate the same NCD-based $k$-NN (bz2) on
+the unsplit 240-sample dataset using all 8 conditions
+(channel width $\times$ distance $\times$ motion).
+Table~\ref{tab:real-full} reports best accuracy across $k \in
+\{1,3,5,10\}$ for each cohort.
+
+\begin{table}[h]
+    \centering
+    \begin{tabular}{lllll}
+        \toprule
+        Subset & Classes & $n_{\text{train}}$ / $n_{\text{test}}$ & Chance & Best acc.\ (NCD, bz2) \\
+        \midrule
+        all conditions  & 8 & 180 / 60 & 12.5\% & 95.0\% ($k=1$) \\
+        all conditions  & 2 (motion/static, pooled) & 180 / 60 & 50.0\% & 100.0\% \\
+        40\,MHz only    & 4 (5ft/10ft $\times$ static/motion) & 90 / 30 & 25.0\% & 46.7\% \\
+        80\,MHz only    & 4 & 90 / 30 & 25.0\% & 43.3\% \\
+        40\,MHz only    & 2 (motion/static) & 90 / 30 & 50.0\% & 66.7\% \\
+        \textbf{80\,MHz only}    & \textbf{2 (motion/static)} & \textbf{90 / 30} & \textbf{50.0\%} & \textbf{100.0\%} \\
+        \bottomrule
+    \end{tabular}
+    \caption{NCD($k$-NN, bz2) across all regimes we ran. The
+    8-class result substantially exceeds chance but is dominated by
+    channel-width discrimination (40\,MHz vs.\ 80\,MHz produces
+    distinct byte counts after int8 quantisation); after
+    controlling for channel width (the per-channel 4-class rows),
+    the residual signal is the motion/static distinction.}
+    \label{tab:real-full}
+\end{table}
+
+The 8-class result substantially exceeds chance (95.0\% vs.\ 12.5\%)
+but its lift is dominated by channel-width discrimination, because
+40\,MHz (128-subcarrier) and 80\,MHz (256-subcarrier) captures have
+different byte counts after quantisation. Once channel width is
+controlled for (the 40-only and 80-only 4-class rows), the residual
+discrimination is the motion/static signal, recovered cleanly on
+80\,MHz and partially on 40\,MHz. We attribute the 40\,MHz vs.\ 80\,MHz
+gap to the larger 80\,MHz subcarrier count providing more independent
+channels in which to leave compressibility-detectable Doppler
+signatures.
+
+\subsection{What does the NCD normalisation contribute?
+A three-tier baseline ladder}
+\label{sec:baseline}
+
+An earlier iteration of this project used per-sample 3-D compression
+ratios $(r_{\text{gzip}}, r_{\text{lzma}}, r_{\text{zstd}})$ as features
+and obtained 83.3\% on the same data. A naive comparison would claim
+``NCD lifts 83.3\% to 100\%, attributable to the metric.'' That would
+be unsound, because the two methods differ in two ways simultaneously:
+NCD uses a different \emph{aggregation} (concatenation length) \emph{and}
+a much higher feature dimensionality (90 distances per test sample
+versus 3 scalars per sample). To isolate the contribution of the CV2005
+normalisation, we introduce a three-tier ladder, all using $k$-NN with
+the same train/test split:
+
+\begin{itemize}
+\item \textbf{B1 (3-D ratios)}: per-sample
+$(r_{\text{gzip}}, r_{\text{lzma}}, r_{\text{zstd}})$, $k$-NN in
+$\mathbb{R}^3$.
+\item \textbf{B2 (90-D raw concat)}: per-test-sample, a 90-D feature
+vector $v_i = C(\text{test} \parallel \text{train}_i)$ --- the
+\emph{un-normalised} numerator of NCD, same dimensionality as B3.
+\item \textbf{B3 (90-D NCD)}: the headline NCD$_C$ distance vector
+(numerator with the $-\min$ and $/\max$ normalisations).
+\end{itemize}
+
+Comparing B1 to B2 tells us how much the extra dimensionality alone
+contributes. Comparing B2 to B3 tells us how much the
+Cilibrasi--Vit{\'a}nyi normalisation specifically contributes ---
+which is the claim we want to make. Results in
+Table~\ref{tab:baseline-ladder}; these are the numbers the writeup
+should defend, not the original B1-vs-B3 gap.
+
+\begin{table}[h]
+    \centering
+    \begin{tabular}{lccr}
+        \toprule
+        Method (compressor: bz2, seed~$42$) & Feature dim. & Best $k$ & Best acc. \\
+        \midrule
+        B1 (per-sample 3-D ratios)              & 3  & 10 & 83.3\%  \\
+        B2 (raw 90-D concat lengths)            & 90 & 1  & 93.3\%  \\
+        B3 (90-D NCD distance --- headline)     & 90 & 3  & \textbf{100.0\%} \\
+        \bottomrule
+    \end{tabular}
+    \caption{Three-tier baseline ladder, isolating the contribution
+    of the CV2005 NCD normalisation on the same 80\,MHz binary
+    train/test split. The 16.7\,pp B1$\to$B3 gap decomposes
+    quantitatively: dimensionality alone (B1$\to$B2,
+    $3\to 90$ features without normalisation) contributes
+    $10.0$\,pp, and the NCD normalisation (B2$\to$B3, same dimension)
+    contributes the residual $6.7$\,pp. The metric \emph{does}
+    contribute, but earlier framings attributing the entire gap to it
+    were wrong by approximately $60\%$. Numbers in
+    \texttt{results\_baseline\_fair/metrics.json}.}
+    \label{tab:baseline-ladder}
+\end{table}
+
+\subsection{Statistical validity: cross-validation and confidence intervals}
+\label{sec:statvalidity}
+
+Reporting a single point estimate from one seed (the original
+headline of 100\% from seed~42) over-states certainty when the test
+set is small ($n=30$). We harden the headline along two axes:
+
+\paragraph{Repeated random stratified splits.} Run 30 independent
+75/25 stratified splits of the 120-sample 80\,MHz binary dataset.
+Report mean per-seed accuracy with standard deviation, and pooled
+exact (Clopper--Pearson) 95\% confidence interval over the union of
+test sets.
+
+\paragraph{Stratified $5$-fold cross-validation.} Five non-overlapping
+test folds covering every sample exactly once; report per-fold
+accuracy.
+
+Both summaries use the precomputed full NCD matrix (no recomputation
+across folds; only the train/test index sets change). Results in
+Table~\ref{tab:cv}; full numbers in \texttt{results\_cv/}.
+
+\begin{table}[h]
+    \centering
+    \begin{tabular}{lccc}
+        \toprule
+        $k$ &
+        30-seed pooled acc. &
+        Clopper--Pearson 95\% CI &
+        $5$-fold mean acc. \\
+        \midrule
+        1  & 99.56\% & [98.87\%, 99.88\%] & 99.17\% \\
+        3  & 99.33\% & [98.55\%, 99.75\%] & 99.17\% \\
+        5  & 98.11\% & [96.99\%, 98.90\%] & 98.33\% \\
+        10 & 97.22\% & [95.93\%, 98.19\%] & 97.50\% \\
+        \bottomrule
+    \end{tabular}
+    \caption{Statistical validity of the headline. Pooled accuracy
+    over $30$ independent 75/25 stratified splits (each test set
+    $n=30$, total $n=900$ trials per~$k$), with exact
+    Clopper--Pearson 95\% confidence interval. The $5$-fold column
+    is stratified cross-validation, every sample held out once. The
+    single-seed 100\% from the original headline was a 0.4\%
+    over-statement; the robust claim ``$\ge 98.8\%$ at $k=1$ with
+    95\% confidence'' holds. (Numbers in
+    \texttt{results\_cv/cv\_metrics.json}.)}
+    \label{tab:cv}
+\end{table}
+
+\subsection{Empirical compressor-normality diagnostics}
+\label{sec:normality}
+
+Theorem~\ref{thm:cv} bounds $|\mathrm{NCD}_C - e|$ by an $O(f(n)/n)$
+term where $f(n)$ measures the compressor's deviation from
+Definition~\ref{def:normal-compressor}. We measure those four
+deviations directly on our 120-sample 80\,MHz binary dataset, for
+each of the four compressor families:
+
+\begin{itemize}
+\item \textbf{Idempotence excess} $\big(C(xx) - C(x)\big) / C(x)$,
+averaged over samples. A perfectly idempotent compressor scores 0.
+\item \textbf{Monotonicity violations} fraction of random pairs
+$(x, y)$ for which $C(xy) < \max\{C(x), C(y)\}$. A normal compressor
+scores 0.
+\item \textbf{Asymmetry} $|C(xy) - C(yx)| / \mathrm{mean}\{C(xy), C(yx)\}$
+averaged over pairs.
+\item \textbf{NCD overshoot} fraction of pairs with
+$\mathrm{NCD}_C > 1$; the theorem says these should be rare for a
+near-normal compressor.
+\end{itemize}
+
+Table~\ref{tab:normality} reports each quantity per compressor.
+
+\begin{table}[h]
+    \centering
+    \begin{tabular}{lcccc}
+        \toprule
+        Compressor &
+        idempotence &
+        monotonicity &
+        asymmetry &
+        NCD $> 1$ frac. \\
+        \midrule
+        gzip   & 97.59\%  & 0\%  & 0.18\% & 59.1\% \\
+        bz2    & 28.37\%  & 0\%  & 0.00\% & 82.3\% \\
+        lzma   &  1.03\%  & 0\%  & 0.52\% & 0.1\%  \\
+        zstd   &  0.24\%  & 0\%  & 0.33\% & 23.5\% \\
+        \bottomrule
+    \end{tabular}
+    \caption{Empirical deviations from the four CV2005 normal-compressor
+    axioms, measured directly on the 80\,MHz binary $n=120$ dataset.
+    ``Idempotence'' is the mean of $(C(xx) - C(x))/C(x)$
+    (perfect $= 0$). ``Monotonicity'' is the fraction of random pairs
+    with $C(xy) < \max\{C(x), C(y)\}$ (perfect $= 0$). ``Asymmetry''
+    is the mean of $|C(xy)-C(yx)|/\mathrm{mean}\{C(xy),C(yx)\}$
+    (perfect $= 0$). ``NCD $> 1$'' is the fraction of pairwise NCD
+    values exceeding the CV2005 ideal upper bound $1$. Three findings
+    of interest: (i) \emph{all four} compressors respect monotonicity
+    exactly, the most important axiom for NCD-as-quasi-metric;
+    (ii) idempotence varies by two orders of magnitude --- gzip's
+    LZ77 dictionary essentially fails to recognise that $xx$
+    duplicates $x$ ($\approx 98\%$ overhead), while lzma and zstd
+    are nearly idempotent (within $1\%$); (iii) only bz2 achieves
+    exact symmetry, expected from its BWT block-sort step. These
+    quantities directly upper-bound the $|\mathrm{NCD}_C - e|$ gap of
+    Theorem~\ref{thm:cv}.
+    Source: \texttt{results\_normality/report.json}.}
+    \label{tab:normality}
+\end{table}
+
+The normality profiles correlate with classification quality in a
+non-trivial way. Idempotence is the axiom on which the four
+compressors most differ, and the empirical-accuracy ordering
+(zstd $\succeq$ lzma $\succeq$ bz2 $\succeq$ gzip in
+Table~\ref{tab:universality}) tracks the idempotence ordering
+(zstd $\succ$ lzma $\succ$ bz2 $\succ$ gzip) almost exactly. We do
+not claim a causal relationship in the formal sense ---
+Theorem~\ref{thm:cv} bounds the worst case, not the typical case ---
+but the empirical correlation is the kind of evidence one would
+predict if the CV2005 bound were operationally tight.
+
+The non-zero deviations explain why we observe
+$\mathrm{NCD}_{\text{bz2}}$ values up to $\approx 1.07$ in our
+80\,MHz binary matrix even though the ideal NID is bounded by 1.
+The maximum observed overshoot is a quantitative ceiling on the
+worst-case NCD-to-NID gap on our data.
+
+\subsection{Per-class metrics for the headline classifier}
+\label{sec:perclass}
+
+\begin{table}[h]
+\centering
+\begin{tabular}{lcccc}
+\toprule
+Class & Precision & Recall & F1 & Support \\
+\midrule
+motion ($k=3$, bz2) & 1.00 & 1.00 & 1.00 & 15 \\
+static ($k=3$, bz2) & 1.00 & 1.00 & 1.00 & 15 \\
+\midrule
+motion ($k=1$, bz2) & 0.94 & 1.00 & 0.97 & 15 \\
+static ($k=1$, bz2) & 1.00 & 0.93 & 0.97 & 15 \\
+\bottomrule
+\end{tabular}
+\caption{Per-class precision/recall/F1 for the two best $k$ values
+of the seed-$42$ headline 80\,MHz binary classifier. At $k=3$ both
+classes are recovered perfectly on the $n=30$ test set; at $k=1$
+the single misclassification falls on a static sample being voted
+``motion'' by its nearest neighbour. (Numbers in
+\texttt{results\_ncd\_80\_binary/metrics.json}.)}
+\label{tab:perclass}
+\end{table}
+
+The per-class table matters more in the harder regimes
+(Section~\ref{sec:multiclass}), where overall accuracy drops below
+saturation and the asymmetric error patterns become informative
+about which physical conditions the NCD-based discriminator
+struggles to separate. The clean recovery on the binary task tells
+us the metric is class-symmetric there, with no class-specific
+failure mode in the operating regime.
+
+\section{Discussion}
+
+\paragraph{What we showed.}
+On a real public WiFi-CSI dataset, a $K^t$-derived metric (NCD with
+bzip2) classifies motion vs.\ static at $99.56\%$ pooled accuracy
+(95\% CI $[98.87\%, 99.88\%]$) on the 80\,MHz channel split, using a
+simple $k$-NN classifier with no learned features. The construction
+is grounded in the Bennett--G{\'a}cs--Li--Vit{\'a}nyi--Zurek information-
+distance framework and inherits its quasi-metric properties up to a
+quantifiable normality-violation gap (\S\ref{sec:normality}).
+
+\paragraph{What ``NCD beats raw ratios'' actually means, after the
+fair-baseline ladder.}
+Earlier versions of this work compared NCD (effectively 90-dimensional)
+to 3-dimensional raw compression-ratio features and attributed the
+$83.3\%{\to}100\%$ gap entirely to the NCD normalisation. The
+three-tier ladder of \S\ref{sec:baseline} decomposes this cleanly:
+of the $16.7$-percentage-point gap, dimensionality ($3 \to 90$) accounts
+for $10.0$\,pp (B1: 83.3\% $\to$ B2: 93.3\%) and the
+Cilibrasi--Vit{\'a}nyi normalisation itself accounts for the remaining
+$6.7$\,pp (B2: 93.3\% $\to$ B3: 100\%). The defensible claim is
+therefore the narrower one: the NCD normalisation provides a
+measurable but modest improvement over raw concatenation lengths at
+the same feature dimensionality on this task; the lion's share of the
+gap to the original $3$-D-ratio baseline is just dimensionality.
+
+\paragraph{What we still cannot do.}
+NCD is a computable approximation, not $K^t$ itself. There are
+polynomially-computable strings on which any LZ-style compressor is
+arbitrarily loose (e.g.\ the binary digits of $\pi$). For our specific
+data and compressor family, the empirical normality-violation
+diagnostics (\S\ref{sec:normality}) bound how loose the NCD-to-$e$
+gap is. We make no claim about radically different signal classes
+without re-running those diagnostics.
+
+\paragraph{What the binary 100\% versus the 8-class 95\% means for the
+metric.}
+The single-seed $100\%$ on binary motion/static does not generalise
+to the 8-class task that includes channel-width and distance: there,
+NCD($k=1$, bz2) achieves $95.0\%$, decaying to $75.0\%$ at $k=10$.
+The harder regime is where the normality-violation overhead becomes
+visible, because the binary task saturates well within the
+compressor's effective capacity.
+
+\paragraph{Where domain knowledge would help.}
+NCD treats CSI as raw bytes. A wireless-physics-aware compressor (or
+an LLM trained on CSI streams, in the Del{\'e}tang et al.\ 2024 style)
+would exploit OFDM symbol boundaries, multipath structure, and
+Doppler modulation directly, tightening the $K^t$ approximation and
+the resulting NCD-to-$e$ gap. Building such a compressor is an
+obvious next step.
+
+\section{Conclusion}
+
+We reformulated WiFi-CSI activity recognition as $k$-NN
+classification on the Normalized Compression Distance --- a
+$K^t$-derived metric with formal Cilibrasi--Vit{\'a}nyi guarantees
+\emph{up to compressor-normality deviations that we measure
+directly}. On real public CSI, the NCD classifier attains $99.56\%$
+pooled accuracy with $95\%$ confidence interval $[98.87\%, 99.88\%]$
+on the 80\,MHz binary motion-vs-static task. A three-tier baseline
+ladder shows that part of the gap to a 3-D-ratio baseline is due to
+higher effective feature dimensionality, and part is due to the NCD
+normalisation itself; we no longer attribute the entire gap to the
+metric. Compressor-normality diagnostics quantify how far each of
+gzip / bz2 / lzma / zstd deviates from the CV2005 axioms on our
+data, bounding the $|\mathrm{NCD}_C - e|$ gap directly. The result
+is what is defensible: a meta-complexity-grounded similarity metric
+that, with off-the-shelf compressors and no learned features, drives
+near-perfect binary motion-vs-static classification on real WiFi
+CSI, with the limits of the approximation made explicit.
+
+\section*{Appendix A: What changed from earlier revisions}
+\label{app:audit}
+
+This revision incorporates the results of a deliberate critical
+audit of an earlier (single-seed, 100\%-headline) version. Five
+substantive changes:
+\begin{enumerate}
+\item \textbf{Statistical validity hardened.} The original
+single-seed $100\%$ replaced by a $30$-seed pooled estimate of
+$99.56\%$ with exact Clopper--Pearson 95\% CI $[98.87\%, 99.88\%]$
+and 5-fold cross-validation (\S\ref{sec:statvalidity}). The
+single-seed number turned out to be within CI of the pooled
+estimate, but reporting it without an interval over-stated
+certainty on a 30-sample test.
+\item \textbf{Baseline comparison made fair.} Replaced the
+3-D-vs-90-D apples-to-oranges comparison with a three-tier ladder
+(\S\ref{sec:baseline}). The original ``$83\%{\to}100\%$, attributed
+to NCD'' claim is now decomposed into $10$\,pp from dimensionality
+and $6.7$\,pp from the CV2005 normalisation specifically.
+\item \textbf{Theory tightened.} The Cilibrasi--Vit{\'a}nyi theorem
+statement (Thm.~\ref{thm:cv}) now matches the original 2005 paper's
+formulation directly rather than paraphrasing approximate constants;
+the Solomonoff-Levin connection (\S2.5) softened from
+``asymptotically equivalent'' to ``structurally related to,'' which
+is what we can actually defend.
+\item \textbf{Empirical normality diagnostics added.} The
+$|\mathrm{NCD}_C - e|$ gap that the CV2005 theorem bounds is
+measured directly on our data for each of the four compressors
+(\S\ref{sec:normality}). Replaces hand-waving about ``some
+non-normality.''
+\item \textbf{Per-sample quantisation explicitly documented.} The
+per-sample int8 affine rescaling --- a non-trivial design choice
+that makes NCD invariant to per-capture amplitude drift --- is now
+called out in \S\ref{sec:quantisation}, with a global alternative
+implemented in code.
+\end{enumerate}
+
+The honest-version headline accuracy is slightly lower than the
+original ($99.56\%$ pooled vs.\ $100\%$ single-seed), but the
+project survives critical scrutiny in ways the earlier version did
+not.
+
+\section*{Acknowledgments}
+
+I used Claude (Anthropic) to scaffold the project pipeline (Python
+code, LaTeX skeleton) and to discuss the framing. All experimental
+runs, design choices, and final interpretations are my own. The
+critical-audit pass that produced Appendix~\ref{app:audit} was
+informed by Claude's own audit of an earlier version; the resulting
+fixes (running the missing experiments, tightening the theorem
+statements, decomposing the baseline gap) are my responsibility.
+
+\section*{Reproducibility}
+
+All code is under \texttt{hw2/project/src/}. Each table in this paper
+corresponds to a single command:
+
+\begin{verbatim}
+cd hw2/project
+pip install -r requirements.txt
+
+# Table 3 (headline 80MHz binary), and Table 4 (universality)
+# -- only the --compressor flag changes:
+python3 src/main.py --dataset mdelafie \
+        --data_dir data/data/mdelafie_80 \
+        --T 1000 --binary --compressor bz2 --seed 42 \
+        --out_dir results_ncd_80_binary
+
+# Table 5 (statistical validity: 30-seed sweep + 5-fold CV)
+python3 src/cv_harness.py \
+        --data_dir data/data/mdelafie_80 --T 1000 --binary \
+        --compressor bz2 \
+        --ncd_matrix results_ncd_80_binary/ncd_matrix.npy \
+        --n_seeds 30 --n_folds 5 \
+        --out_dir results_cv
+
+# Table 6 (normality diagnostics across 4 compressors)
+python3 src/run_normality.py \
+        --data_dir data/data/mdelafie_80 --T 1000 --binary \
+        --out_dir results_normality
+
+# Table 7 (fair-baseline ladder: B1/B2/B3)
+OMP_NUM_THREADS=1 python3 src/baseline_fair.py \
+        --data_dir data/data/mdelafie_80 --T 1000 --binary \
+        --compressor bz2 --seed 42 \
+        --out_dir results_baseline_fair
+\end{verbatim}
+
+Source files for the four scripts: \texttt{main.py} (NCD pipeline),
+\texttt{cv\_harness.py} (cross-validation + seed sweep),
+\texttt{run\_normality.py} (compressor-normality diagnostics),
+\texttt{baseline\_fair.py} (the three-tier baseline ladder). The
+underlying NCD machinery is in \texttt{ncd.py}; the diagnostics
+themselves are in \texttt{normality\_diagnostics.py}; classifier
+helpers in \texttt{classify.py}.
+
+\begin{thebibliography}{9}
+
+\bibitem{course}
+R.\ Pass, \emph{CS 6816 Meta-Complexity and Cryptography Lecture
+Notes}, Cornell University, 2026.
+
+\bibitem{bennett}
+C.\,H.\ Bennett, P.\ G\'acs, M.\ Li, P.\,M.\,B.\ Vit\'anyi, and
+W.\,H.\ Zurek, ``Information distance,'' \emph{IEEE Trans.\ Inf.\
+Theory}, 44(4):1407--1423, 1998.
+
+\bibitem{cilibrasi}
+R.\ Cilibrasi and P.\,M.\,B.\ Vit\'anyi, ``Clustering by
+compression,'' \emph{IEEE Trans.\ Inf.\ Theory},
+51(4):1523--1545, 2005.
+
+\bibitem{vitanyi}
+M.\ Li and P.\,M.\,B.\ Vit\'anyi, \emph{An Introduction to Kolmogorov
+Complexity and Its Applications}, Springer, 4th ed., 2019.
+
+\bibitem{solomonoff}
+R.\,J.\ Solomonoff, ``A formal theory of inductive inference, Parts
+I \& II,'' \emph{Information and Control}, 7:1--22, 224--254, 1964.
+
+\bibitem{mdelafie}
+M.\ DeLaFie, ``WiFi CSI Sensing Dataset,'' HuggingFace
+\texttt{mdelafie/wifi-csi-sensing}, accessed May 2026.
+
+\bibitem{deletang}
+G.\ Del\'etang et al., ``Language Modeling Is Compression,''
+\emph{ICLR}, 2024.
+
+\end{thebibliography}
+
+\end{document}

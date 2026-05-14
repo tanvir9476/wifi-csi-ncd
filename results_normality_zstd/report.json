@@ -1,0 +1,29 @@
+{
+  "compressor": "zstd",
+  "quantization": "per_sample",
+  "n_samples": 120,
+  "idempotence": {
+    "mean": 0.0023932036641025273,
+    "median": 0.00234026101920468,
+    "max": 0.006105006105006105,
+    "min": 0.000976839451709469
+  },
+  "monotonicity": {
+    "fraction_violations": 0.0,
+    "max_relative_shortfall": 0.0
+  },
+  "asymmetry": {
+    "mean": 0.0032855363160129527,
+    "max": 0.014255167498218105,
+    "p95": 0.008615745146421008
+  },
+  "ncd_range": {
+    "min": 0.8613561391830444,
+    "max": 1.0190019607543945,
+    "mean": 0.9924284815788269,
+    "median": 0.9959566593170166,
+    "fraction_gt_1.0": 0.2350140056022409,
+    "fraction_gt_1.05": 0.0,
+    "fraction_lt_0.95": 0.027591036414565825
+  }
+}

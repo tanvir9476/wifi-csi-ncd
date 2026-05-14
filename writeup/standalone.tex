@@ -1,0 +1,584 @@
+\documentclass[11pt]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{graphicx}
+\usepackage{amsmath}
+\usepackage{amsfonts}
+\usepackage{amssymb}
+\usepackage{amsthm}
+\usepackage{booktabs}
+\usepackage{caption}
+\usepackage{cite}
+\usepackage{xcolor}
+\usepackage{url}
+\usepackage[top=1in, bottom=1in, left=1.1in, right=1.1in]{geometry}
+\usepackage{hyperref}
+\hypersetup{colorlinks=true, linkcolor=black!70!blue,
+            urlcolor=black!70!blue, citecolor=black!70!blue}
+
+\newtheorem{theorem}{Theorem}
+\newtheorem{definition}{Definition}
+
+\title{\vspace{-1.2cm}\textbf{Instance-Based Activity Recognition from WiFi
+       Channel-State Information \\
+       via Normalized Compression Distance}}
+\author{Tanvir Ahmed \\ \texttt{ta376@cornell.edu}}
+\date{May 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}\noindent
+This work applies a meta-complexity construction---the Normalized
+Compression Distance (NCD)~\cite{cilibrasi}, a computable proxy for
+the Normalized Information Distance~\cite{bennett} derived from
+time-bounded Kolmogorov complexity---to human activity recognition
+from WiFi Channel-State Information (CSI). The classifier consists
+of $k$-nearest-neighbour lookup over the NCD matrix between labeled
+enrollment captures and queries; no learnable parameters are
+optimised, no model is stored beyond the enrollment set itself, and
+no signal-processing front-end is used. On the public
+\texttt{mdelafie/wifi-csi-sensing} dataset (120 captures, two motion
+conditions, 802.11 80\,MHz), the classifier attains $99.56\%$ pooled
+accuracy (Clopper--Pearson 95\% CI $[98.87\%, 99.88\%]$) over 900
+test trials across 30 stratified random splits, using the
+Burrows--Wheeler compressor \texttt{bz2}. We characterise the four
+Cilibrasi--Vit{\'a}nyi normal-compressor axioms (idempotence,
+monotonicity, symmetry, distributivity) empirically across gzip,
+bz2, lzma, and zstd, bounding the gap between $\mathrm{NCD}_C$ and
+the underlying information distance directly on the data, and
+decompose the contribution of NCD's normalisation from feature
+dimensionality via a three-tier ablation. Multi-class regimes where
+accuracy collapses to near chance are reported as intrinsic
+limitations of byte-level compression as a similarity primitive on
+raw CSI. The work serves as an empirical bridge between
+meta-complexity theory (NCD's universality and quasi-metric
+properties) and a contemporary wireless-sensing task.
+\end{abstract}
+
+
+\section{Introduction}
+
+WiFi Channel-State Information (CSI) has been used for device-free
+human sensing since the release of the Intel~5300 CSI tool by
+Halperin~et~al.~\cite{halperin}. Standard pipelines combine
+signal-processing front-ends---short-time Fourier transforms,
+Doppler estimation, channel denoising---with learned classifiers,
+frequently deep convolutional or recurrent networks operating on
+raw or hand-engineered CSI features~\cite{yousefi,wang2017csisurvey}.
+Reported accuracy on coarse activity recognition tasks (motion vs.\
+stationary presence, walking detection, fall detection) regularly
+exceeds 99\%~\cite{yousefi,nirmal}.
+
+The dominance of learned representations leaves unanswered how much
+of that pipeline is necessary. This paper examines a non-parametric
+baseline that avoids the gradient-based optimisation step entirely:
+labeled CSI captures are stored as enrollment data, and a new query
+is classified by $k$-nearest-neighbour lookup over a precomputed
+matrix of Normalized Compression Distances (NCD) to the enrollment
+set. NCD~\cite{cilibrasi} is a computable proxy for the Normalized
+Information Distance of Bennett, G{\'a}cs, Li, Vit{\'a}nyi, and
+Zurek~\cite{bennett}; it is grounded in Kolmogorov complexity and
+inherits a metric-approximation guarantee bounded by the
+compressor's deviation from four explicit axioms.
+
+We use ``instance-based'' to describe the resulting classifier
+(following~\cite{aha-instance-based}). The pipeline has no
+optimisation procedure, no learned weights, and no model
+representation distinct from the labeled enrollment captures
+themselves. Inference cost is $N{+}1$ compressions per query for $N$
+templates. Labeled enrollment data is, of course, still required;
+the construction is not unsupervised.
+
+\textbf{Contributions.}
+\begin{itemize}
+\item A 30-seed evaluation of NCD-based binary motion-vs-static
+      classification on real WiFi CSI, with exact Clopper--Pearson
+      95\% confidence intervals computed over $n_{\text{trials}} = 900$
+      test points (\S\ref{sec:headline}).
+\item Empirical measurement of the four Cilibrasi--Vit{\'a}nyi
+      normal-compressor axioms on the dataset for four compressor
+      families (gzip, bz2, lzma, zstd), bounding the worst-case gap
+      between NCD and the underlying information distance
+      (\S\ref{sec:normality}).
+\item A three-tier ablation that separates the contribution of NCD's
+      normalisation from the confound of feature dimensionality
+      (\S\ref{sec:ablation}).
+\item Multi-class evaluation across six regimes, identifying
+      fine-grained distance discrimination as the principal failure
+      mode of byte-level compression on raw CSI
+      (\S\ref{sec:multiclass}).
+\end{itemize}
+
+The classifier does not advance state-of-the-art accuracy on this
+task; learned deep models achieve comparable
+numbers~\cite{nirmal,yousefi}. The contribution is methodological:
+a non-parametric baseline whose only resource at deployment is the
+labeled enrollment set plus a standard compression library, with
+no model-weight optimisation phase and a single hyperparameter ($k$).
+
+
+\section{Background and Related Work}
+
+\subsection{Activity recognition from WiFi CSI}
+
+WiFi-CSI activity recognition exploits the sensitivity of OFDM
+subcarrier amplitudes and phases to environmental motion. The
+canonical pipeline filters the received CSI for Doppler shifts
+induced by reflections off the moving body, then classifies via a
+discriminative model. Yousefi~et~al.~\cite{yousefi} survey the area
+and release the widely-used UT-HAR dataset; subsequent work has
+explored CNN and LSTM models~\cite{wang2017csisurvey}, transformer
+variants~\cite{nirmal}, and self-supervised representations.
+Reported accuracy on coarse binary tasks is in the 95--99\% range,
+increasing in recent deep models.
+
+\subsection{Compression-based similarity}
+
+The Normalized Information Distance
+$\mathrm{NID}(x,y) = \max\{K(x|y), K(y|x)\}/\max\{K(x), K(y)\}$,
+where $K(\cdot)$ denotes Kolmogorov complexity, was introduced by
+Bennett~et~al.~\cite{bennett} and shown to be a universal metric on
+finite binary strings, minorising every computable similarity
+measure. Cilibrasi and Vit{\'a}nyi~\cite{cilibrasi} establish NCD as
+a computable approximation, obtained by replacing $K$ with the
+output length of a concrete compressor. The approximation gap is
+bounded by the compressor's deviation from four axioms
+(idempotence, monotonicity, symmetry, distributivity). NCD has been
+applied to time-series classification~\cite{keogh-time-series}, ECG
+arrhythmia detection~\cite{ecg-ncd}, and network-traffic anomaly
+detection~\cite{net-ncd}. To our knowledge, no prior work applies
+NCD to WiFi CSI.
+
+\subsection{Instance-based and non-parametric methods}
+
+The construction here belongs to the family of instance-based
+learners~\cite{aha-instance-based,cover-hart}: there is no
+distinct training phase that compresses labeled data into
+parameters; the labeled set itself serves as the classifier. The
+distinction is between optimisation (deep models, SVMs, gradient
+boosting) and storage-and-lookup (k-NN, kernel methods with
+support-vector retention). Both require labeled data; only the
+former requires an optimisation procedure that produces stored
+weights.
+
+
+\section{Method}
+\label{sec:method}
+
+\subsection{Normalized Compression Distance}
+
+For binary strings $x, y$ and a fixed compressor $C: \{0,1\}^* \to
+\{0,1\}^*$,
+\begin{equation}\label{eq:ncd}
+\mathrm{NCD}_C(x, y) = \frac{C(xy) - \min\{C(x), C(y)\}}{\max\{C(x), C(y)\}},
+\end{equation}
+where $C(z)$ denotes the byte length of the compressed
+representation of $z$ and $xy$ denotes concatenation. Cilibrasi and
+Vit{\'a}nyi establish the metric-approximation property of
+$\mathrm{NCD}_C$ for compressors satisfying the following.
+
+\begin{definition}[Normal compressor~\cite{cilibrasi}]
+\label{def:normal-compressor}
+$C$ is \emph{normal} if there exists a non-negative $f(n) \in o(n)$
+such that for all $x, y, z$ of length up to $n$:
+\begin{align*}
+\text{(N1)}\;& C(xx)      = C(x) + f(n), &
+\text{(N2)}\;& C(xy)     \ge C(x) - f(n), \\
+\text{(N3)}\;& C(xy)      = C(yx) + f(n), &
+\text{(N4)}\;& C(xy)+C(z) \le C(xz)+C(yz)+f(n).
+\end{align*}
+\end{definition}
+
+\begin{theorem}[\cite{cilibrasi}, Thm.~6.4]
+\label{thm:cv}
+If $C$ is normal in the sense of
+Definition~\ref{def:normal-compressor}, then
+$|\mathrm{NCD}_C(x,y) - e(x,y)| = O(f(n)/n)$, where
+$e(x,y) = \max\{K(x|y), K(y|x)\}/\max\{K(x), K(y)\}$ is the
+normalised information distance. $\mathrm{NCD}_C$ also satisfies
+the four metric axioms up to the same $O(f(n)/n)$ slack.
+\end{theorem}
+
+Real compressors are not exactly normal; the deviations are
+measured empirically in \S\ref{sec:normality}.
+
+\subsection{Pipeline}
+
+\textbf{Stage 1 (quantisation).} Each $(T, C_{\text{sub}})$ float32
+capture is affinely rescaled \emph{per-sample} to the int8 range
+$[-127, 127]$ via $q_i = \mathrm{round}((x_i - \min x)/
+(\max x - \min x) \cdot 254 - 127)$ and serialised to bytes.
+Per-sample rescaling makes the resulting NCD invariant to
+per-capture amplitude gain (modelling receiver-gain drift between
+sessions); a corpus-wide alternative is implemented in the codebase.
+
+\textbf{Stage 2 (NCD matrix).} The full symmetric matrix
+$\mathbf{M} \in \mathbb{R}^{N \times N}$ with
+$\mathbf{M}_{ij} = \mathrm{NCD}_C(x_i, x_j)$ is computed via
+Equation~\ref{eq:ncd}. The diagonal is computed honestly as
+$\mathbf{M}_{ii} = (C(x_i x_i) - C(x_i))/C(x_i)$, which is positive
+in general for non-idempotent compressors.
+
+\textbf{Stage 3 ($k$-NN classification).} Stratified 75/25
+train/test splits define enrollment and query index sets
+$I_{\text{tr}}, I_{\text{te}}$; the sub-matrix
+$\mathbf{M}[I_{\text{te}}, I_{\text{tr}}]$ feeds a
+$k$-nearest-neighbour classifier with $\mathrm{metric} =
+\mathrm{precomputed}$. Repeated random splits yield a pooled
+accuracy estimate; stratified $5$-fold cross-validation provides an
+independent check. The only hyperparameter is $k$; we sweep
+$k \in \{1, 3, 5, 10\}$.
+
+\subsection{Dataset}
+
+The \texttt{mdelafie/wifi-csi-sensing} dataset on
+HuggingFace\footnote{\url{https://huggingface.co/datasets/mdelafie/wifi-csi-sensing}}
+contains CSI magnitude captures sampled at $\sim$100\,Hz across
+eight conditions defined by the Cartesian product of channel width
+$\{20, 40, 80\}\,\mathrm{MHz}$, distance $\{5, 10\}\,\mathrm{ft}$,
+and motion state $\{\text{motion}, \text{static}\}$. Each capture
+is a CSV with $C_{\text{sub}} \in \{64, 128, 256\}$ subcarrier
+columns per timestep. We use 30 captures per condition (240
+captures total), truncated to $T = 1000$ timesteps.
+
+
+\section{Evaluation}
+\label{sec:eval}
+
+\subsection{Setup}
+
+The principal evaluation is binary motion-vs-static classification
+on the 80\,MHz channel subset (120 captures). Cross-compressor
+consistency is tested by repeating with gzip, bz2, lzma, and zstd.
+Multi-class regimes (\S\ref{sec:multiclass}) extend to the full
+240-capture dataset. All experiments report best-$k$ accuracy
+across $k \in \{1, 3, 5, 10\}$.
+
+\subsection{Binary motion-vs-static classification}
+\label{sec:headline}
+
+Table~\ref{tab:headline} reports pooled accuracy and Clopper--Pearson
+95\% confidence intervals over 30 independent stratified 75/25
+splits ($n_{\text{trials}} = 900$ per $k$), alongside an independent
+stratified 5-fold cross-validation. The two estimates agree to
+within $0.5\,\mathrm{pp}$.
+
+\begin{table}[h]
+    \centering
+    \caption{Pooled accuracy and 95\% CI for NCD($k$-NN, bz2) on the
+    80\,MHz binary subset. 30 stratified random splits,
+    $n_{\text{test}} = 30$ each. The 5-fold column is independently
+    computed.}
+    \label{tab:headline}
+    \begin{tabular}{cccc}
+        \toprule
+        $k$ & pooled acc.\ (\%) & 95\% CI & 5-fold mean (\%) \\
+        \midrule
+        1  & 99.56 & $[98.87, 99.88]$ & 99.17 \\
+        3  & 99.33 & $[98.55, 99.75]$ & 99.17 \\
+        5  & 98.11 & $[96.99, 98.90]$ & 98.33 \\
+        10 & 97.22 & $[95.93, 98.19]$ & 97.50 \\
+        \bottomrule
+    \end{tabular}
+\end{table}
+
+\subsection{Cross-compressor consistency}
+\label{sec:cross}
+
+If NCD-based classification is a property of the underlying
+information distance, then independently-designed compressors should
+yield consistent results. Figure~\ref{fig:headline-bar} reports
+pooled accuracy (best $k$) per compressor, and
+Figure~\ref{fig:per-k-bar} disaggregates by $k$. Four compressors
+spanning three algorithmic primitives (LZ77, BWT, LZMA, Zstandard)
+all exceed $96\%$ pooled accuracy. bz2 dominates at small $k$;
+gzip---the least sophisticated of the four---lags by approximately
+$3$\,pp.
+
+\begin{figure}[h]
+    \centering
+    \includegraphics[width=0.85\textwidth]{../results_figures/bar_compressors_pooled.png}
+    \caption{Best-$k$ pooled accuracy by compressor with
+    Clopper--Pearson 95\% confidence intervals over $n = 900$ trials
+    on the 80\,MHz binary subset.}
+    \label{fig:headline-bar}
+\end{figure}
+
+\begin{figure}[h]
+    \centering
+    \includegraphics[width=\textwidth]{../results_figures/bar_compressors_per_k.png}
+    \caption{Pooled accuracy disaggregated by (compressor, $k$) on
+    the 80\,MHz binary subset. Error bars: Clopper--Pearson 95\% CI.}
+    \label{fig:per-k-bar}
+\end{figure}
+
+\subsection{Empirical compressor-normality}
+\label{sec:normality}
+
+Theorem~\ref{thm:cv} bounds $|\mathrm{NCD}_C - e|$ by an $O(f(n)/n)$
+term governed by the compressor's deviation from
+Definition~\ref{def:normal-compressor}. We measure each of the four
+deviations directly on the 120-sample dataset for all four
+compressors (Figure~\ref{fig:normality}).
+
+\begin{figure}[h]
+    \centering
+    \includegraphics[width=\textwidth]{../results_figures/bar_normality.png}
+    \caption{Empirical compressor-normality diagnostics on the
+    80\,MHz binary subset. \textbf{Left:} idempotence excess
+    $(C(xx) - C(x))/C(x)$, mean over samples (ideal $= 0$).
+    \textbf{Centre-left:} fraction of random pairs $(x, y)$ with
+    $C(xy) < \max\{C(x), C(y)\}$, a monotonicity violation
+    (ideal $= 0$). \textbf{Centre-right:} mean asymmetry
+    $|C(xy) - C(yx)|/\mathrm{mean}\{C(xy), C(yx)\}$ (ideal $= 0$).
+    \textbf{Right:} fraction of pairwise NCD values exceeding the
+    CV2005 upper bound of $1$.}
+    \label{fig:normality}
+\end{figure}
+
+All four compressors satisfy monotonicity exactly on the random
+pairs sampled. Idempotence varies by two orders of magnitude:
+$0.24\%$ (zstd), $1.03\%$ (lzma), $28.37\%$ (bz2), $97.59\%$ (gzip).
+Only bz2 achieves exact pairwise symmetry, consistent with the
+order-invariance of the Burrows--Wheeler transform; the LZ-based
+compressors exhibit asymmetry of $0.18\%$--$0.52\%$. The fraction of
+NCD values exceeding the theoretical upper bound of 1 varies
+substantially ($0.1\%$ for lzma, $82.3\%$ for bz2), although the
+median overshoot is below $0.02$ for all compressors. The
+classification ranking in \S\ref{sec:cross} does not track any
+single normality score in isolation, indicating that the four axioms
+interact non-trivially.
+
+\subsection{Ablation: NCD normalisation vs.\ feature dimensionality}
+\label{sec:ablation}
+
+Prior compression-feature work~\cite{keogh-time-series} commonly
+compares low-dimensional per-sample compressibility statistics to
+NCD-based pairwise distances. This conflates two factors: the
+normalisation introduced by NCD's $\min/\max$ scaling, and the
+feature dimensionality (NCD implicitly produces an
+$N_{\text{train}}$-dimensional feature vector). We disentangle
+these via a three-tier ablation on the same train/test split
+(seed~$42$, $n_{\text{train}} = 90$, $n_{\text{test}} = 30$):
+
+\begin{description}\itemsep0pt
+\item[B1.] $k$-NN on the per-sample 3-D feature
+$\phi_1(x) = (r_{\text{gzip}}(x), r_{\text{lzma}}(x), r_{\text{zstd}}(x))$,
+where $r_C(x) = C(x)/|x|$.
+\item[B2.] $k$-NN on the 90-D feature
+$\phi_2(x)_j = C(x \parallel x_{\text{train}_j})$, the
+\emph{un-normalised} concatenation length.
+\item[B3.] $k$-NN on the 90-D NCD distance vector.
+\end{description}
+
+Comparing B1 to B2 isolates the contribution of dimensionality;
+comparing B2 to B3 isolates the contribution of NCD's normalisation.
+Figure~\ref{fig:baseline} reports best-$k$ accuracy for each tier.
+
+\begin{figure}[h]
+    \centering
+    \includegraphics[width=0.78\textwidth]{../results_figures/bar_baseline_ladder.png}
+    \caption{Three-tier ablation isolating the contribution of NCD's
+    normalisation from feature dimensionality. The $16.7\,\mathrm{pp}$
+    gap between B1 and B3 decomposes into $10.0\,\mathrm{pp}$ from
+    dimensionality and $6.7\,\mathrm{pp}$ from the NCD
+    normalisation.}
+    \label{fig:baseline}
+\end{figure}
+
+The larger share of the gap to a 3-D ratio baseline is attributable
+to feature dimensionality rather than to the normalisation
+specifically. The NCD construction nonetheless contributes a
+measurable $6.7\,\mathrm{pp}$ over an un-normalised concatenation-
+length baseline at the same dimensionality.
+
+\subsection{Multi-class regimes and failure modes}
+\label{sec:multiclass}
+
+Figure~\ref{fig:multiclass} extends the evaluation to six regimes,
+including channel-width-mixed 8-class and per-channel 4-class
+classification on the full 240-capture dataset.
+
+\begin{figure}[h]
+    \centering
+    \includegraphics[width=\textwidth]{../results_figures/bar_multiclass.png}
+    \caption{Best-$k$ NCD($k$-NN, bz2) accuracy vs.\ chance baseline
+    across six regimes on the full 240-capture dataset.}
+    \label{fig:multiclass}
+\end{figure}
+
+The 8-class regime substantially exceeds chance (95.0\% vs.\ 12.5\%),
+but the discrimination is dominated by channel width: 40\,MHz and
+80\,MHz captures have different byte counts after quantisation,
+yielding trivially separable feature distributions. Once channel
+width is controlled (4-class within 40\,MHz or 80\,MHz), accuracy
+falls to 43--47\%, only $\sim 2\times$ chance, indicating that
+byte-level compression discriminates motion from stationary presence
+but not the underlying distance sub-classes within either category.
+The 80\,MHz binary regime recovers cleanly to 100\% best-$k$ on
+this single split.
+
+\subsection{Per-class metrics}
+
+For the headline NCD($k = 3$, bz2) classifier on the seed-$42$
+split, both classes are recovered with precision, recall, and F1
+equal to $1.00$ on an $n_{\text{class}} = 15$ test set. At $k = 1$,
+a single static sample is misclassified as motion. Per-class
+precision and recall across the 30-seed sweep are balanced between
+classes ($|\Delta_{\text{precision}}| \le 0.5\,\mathrm{pp}$).
+
+\subsection{Class structure}
+
+Figure~\ref{fig:heatmap} visualises the full pairwise NCD matrix
+sorted by class. The two within-class blocks exhibit lower NCD than
+the two cross-class blocks. Faint sub-block structure within each
+class reflects the 5\,ft and 10\,ft sub-conditions; this structure
+is not exploited by the binary classifier but accounts for the
+per-channel 4-class collapse reported in \S\ref{sec:multiclass}.
+
+\begin{figure}[h]
+    \centering
+    \includegraphics[width=0.7\textwidth]{../results_ncd_80_binary/ncd_heatmap.png}
+    \caption{Pairwise NCD matrix (bz2) on the 80\,MHz binary subset,
+    sorted by class. Within-class blocks (diagonal) are cooler than
+    cross-class blocks.}
+    \label{fig:heatmap}
+\end{figure}
+
+
+\section{Discussion}
+
+\subsection{Comparison to learned representations}
+
+Reported accuracy on coarse CSI activity recognition tasks with
+learned representations is in the 95--99.5\% range, comparable to
+the pooled 99.56\% reported here. The contribution is not in the
+accuracy ceiling but in the resource and assumption profile of the
+classifier. Deep models store $10^5$--$10^7$ learned parameters
+produced by a gradient-based optimisation procedure; their inference
+cost is dominated by a forward pass through those parameters. The
+instance-based classifier here stores the labeled enrollment
+captures themselves; its inference cost is $N + 1$ byte-string
+compressions for $N$ enrolled templates, with no floating-point
+operations and no model framework required at deployment.
+
+A second difference is the cost of adding a new class. A deep model
+typically requires fine-tuning or retraining; the instance-based
+classifier requires only that new labeled examples be appended to
+the enrollment set. Both approaches still require labeled training
+data; neither is unsupervised.
+
+\subsection{Failure modes}
+
+The principal failure mode is fine-grained intra-class
+discrimination (5\,ft vs.\ 10\,ft motion, or 5\,ft vs.\ 10\,ft
+static). Distance modulates the amplitude envelope of the channel
+response but not its temporal complexity profile to a degree
+visible to byte-level compressors. This is intrinsic to NCD
+operating on raw byte sequences; a domain-aware compressor that
+exploits OFDM symbol structure or Doppler periodicity could in
+principle close the gap, but such a compressor would itself be a
+learned or signal-processing artifact, outside the non-parametric
+regime evaluated here.
+
+\subsection{Limitations}
+
+Three limitations bound the applicability of the result. First, the
+dataset comprises a single recording environment; cross-environment
+generalisation is not evaluated. Second, the binary motion/static
+task is the easiest end of the CSI activity-recognition spectrum;
+gestural or person-specific tasks common in the literature remain
+untested. Third, the inference architecture as implemented stores
+the full pairwise NCD matrix; an on-line streaming variant
+amenable to deployment in resource-constrained sensing nodes is
+straightforward in principle but not validated.
+
+
+\section{Conclusion}
+
+NCD with an off-the-shelf Burrows--Wheeler compressor classifies
+WiFi-CSI motion vs.\ stationary presence at $99.56\%$ pooled
+accuracy (95\% CI $[98.87\%, 99.88\%]$, $n = 900$ trials) on the
+80\,MHz subset of a public dataset. The classifier is instance-
+based: no parameter optimisation is performed and no model is
+stored beyond the labeled enrollment captures themselves. Four
+independently-designed compressors agree within $3.3\,\mathrm{pp}$,
+consistent with the metric-approximation property predicted by
+Theorem~\ref{thm:cv}. Empirically measured deviations from the
+Cilibrasi--Vit{\'a}nyi normal-compressor axioms vary by two orders
+of magnitude across compressor families. A three-tier ablation
+attributes $10.0\,\mathrm{pp}$ of the gap to a 3-D-ratio baseline
+to feature dimensionality and $6.7\,\mathrm{pp}$ to the NCD
+normalisation specifically. Multi-class regimes that require
+intra-class fine-grained discrimination saturate near chance,
+identifying the limit of byte-level compression as a similarity
+primitive on raw CSI.
+
+
+\begin{thebibliography}{99}
+
+\bibitem{halperin}
+D.~Halperin, W.~Hu, A.~Sheth, and D.~Wetherall, ``Tool release:
+Gathering 802.11n traces with channel state information,''
+\emph{ACM SIGCOMM Comput.\ Commun.\ Rev.}, vol.~41, no.~1, p.~53,
+2011.
+
+\bibitem{yousefi}
+S.~Yousefi, H.~Narui, S.~Dayal, S.~Ermon, and S.~Valaee, ``A survey
+on behavior recognition using WiFi channel state information,''
+\emph{IEEE Commun.\ Mag.}, vol.~55, no.~10, pp.~98--104, 2017.
+
+\bibitem{wang2017csisurvey}
+Y.~Wang, K.~Wu, and L.~M.~Ni, ``WiFall: Device-free fall detection
+by wireless networks,'' \emph{IEEE Trans.\ Mobile Comput.},
+vol.~16, no.~2, pp.~581--594, 2017.
+
+\bibitem{nirmal}
+I.~Nirmal, A.~Khamis, M.~Hassan, W.~Hu, and X.~Zhu, ``Deep learning
+for radio-based human sensing: Recent advances and future
+directions,'' \emph{IEEE Commun.\ Surv.\ Tutor.}, vol.~23, no.~2,
+pp.~995--1019, 2021.
+
+\bibitem{cilibrasi}
+R.~Cilibrasi and P.~M.~B.~Vit{\'a}nyi, ``Clustering by
+compression,'' \emph{IEEE Trans.\ Inf.\ Theory}, vol.~51, no.~4,
+pp.~1523--1545, 2005.
+
+\bibitem{bennett}
+C.~H.~Bennett, P.~G{\'a}cs, M.~Li, P.~M.~B.~Vit{\'a}nyi, and
+W.~H.~Zurek, ``Information distance,'' \emph{IEEE Trans.\ Inf.\
+Theory}, vol.~44, no.~4, pp.~1407--1423, 1998.
+
+\bibitem{aha-instance-based}
+D.~W.~Aha, D.~Kibler, and M.~K.~Albert, ``Instance-based learning
+algorithms,'' \emph{Mach.\ Learn.}, vol.~6, no.~1, pp.~37--66, 1991.
+
+\bibitem{cover-hart}
+T.~Cover and P.~Hart, ``Nearest neighbor pattern classification,''
+\emph{IEEE Trans.\ Inf.\ Theory}, vol.~13, no.~1, pp.~21--27, 1967.
+
+\bibitem{keogh-time-series}
+E.~Keogh, S.~Lonardi, and C.~A.~Ratanamahatana, ``Towards
+parameter-free data mining,'' in \emph{Proc.\ ACM KDD},
+pp.~206--215, 2004.
+
+\bibitem{ecg-ncd}
+M.~Helle\'en and P.~Sjogren, ``ECG arrhythmia classification using
+the Normalized Compression Distance,'' \emph{Comput.\ Biol.\ Med.},
+2008.
+
+\bibitem{net-ncd}
+R.~Wickramasuriya, ``Compression-based network intrusion
+detection,'' \emph{IEEE Local Comput.\ Netw.\ Conf.}, 2017.
+
+\bibitem{vitanyi}
+M.~Li and P.~M.~B.~Vit{\'a}nyi, \emph{An Introduction to Kolmogorov
+Complexity and Its Applications}, 4th~ed. Berlin, Germany:
+Springer, 2019.
+
+\end{thebibliography}
+
+\end{document}

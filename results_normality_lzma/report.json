@@ -1,0 +1,29 @@
+{
+  "compressor": "lzma",
+  "quantization": "per_sample",
+  "n_samples": 120,
+  "idempotence": {
+    "mean": 0.010328201196674108,
+    "median": 0.010195837355541257,
+    "max": 0.016930022573363433,
+    "min": 0.0043333814820164665
+  },
+  "monotonicity": {
+    "fraction_violations": 0.0,
+    "max_relative_shortfall": 0.0
+  },
+  "asymmetry": {
+    "mean": 0.005165795736857568,
+    "max": 0.02459546925566343,
+    "p95": 0.013436793615015825
+  },
+  "ncd_range": {
+    "min": 0.7976574897766113,
+    "max": 1.0020222663879395,
+    "mean": 0.9552410244941711,
+    "median": 0.958257794380188,
+    "fraction_gt_1.0": 0.000980392156862745,
+    "fraction_gt_1.05": 0.0,
+    "fraction_lt_0.95": 0.2908963585434174
+  }
+}

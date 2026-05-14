@@ -1,0 +1,94 @@
+{
+  "models": [
+    {
+      "name": "ratio k-NN (k=1)",
+      "accuracy": 0.7333333333333333,
+      "confusion": [
+        [
+          10,
+          5
+        ],
+        [
+          3,
+          12
+        ]
+      ],
+      "classes": [
+        "motion",
+        "static"
+      ]
+    },
+    {
+      "name": "ratio k-NN (k=3)",
+      "accuracy": 0.8,
+      "confusion": [
+        [
+          11,
+          4
+        ],
+        [
+          2,
+          13
+        ]
+      ],
+      "classes": [
+        "motion",
+        "static"
+      ]
+    },
+    {
+      "name": "ratio k-NN (k=5)",
+      "accuracy": 0.8,
+      "confusion": [
+        [
+          12,
+          3
+        ],
+        [
+          3,
+          12
+        ]
+      ],
+      "classes": [
+        "motion",
+        "static"
+      ]
+    },
+    {
+      "name": "ratio k-NN (k=10)",
+      "accuracy": 0.8333333333333334,
+      "confusion": [
+        [
+          13,
+          2
+        ],
+        [
+          3,
+          12
+        ]
+      ],
+      "classes": [
+        "motion",
+        "static"
+      ]
+    },
+    {
+      "name": "ratio DecisionTree (depth<=5)",
+      "accuracy": 0.7333333333333333,
+      "confusion": [
+        [
+          11,
+          4
+        ],
+        [
+          4,
+          11
+        ]
+      ],
+      "classes": [
+        "motion",
+        "static"
+      ]
+    }
+  ]
+}
